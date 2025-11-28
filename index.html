@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Napa Valley Cyber Rush: Black Friday</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0d0d15;
+            font-family: 'Courier New', Courier, monospace;
+            touch-action: none; /* Prevent pull-to-refresh on mobile */
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100vh;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .hud-top {
+            display: flex;
+            justify-content: space-between;
+            padding: 20px;
+            color: #00ffcc;
+            text-shadow: 0 0 10px #00ffcc;
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 40px;
+            border: 2px solid #00ffcc;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.3);
+            pointer-events: auto;
+            color: white;
+            z-index: 10;
+        }
+
+        h1 {
+            color: #d600ff;
+            margin: 0 0 20px 0;
+            text-transform: uppercase;
+            font-size: 32px;
+            text-shadow: 2px 2px 0px #00ffcc;
+        }
+
+        p {
+            font-size: 18px;
+            line-height: 1.5;
+            color: #e0e0e0;
+        }
+
+        button {
+            background: #d600ff;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 20px;
+            cursor: pointer;
+            margin-top: 20px;
+            font-family: inherit;
+            border-radius: 5px;
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 15px #d600ff;
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .item-legend {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+        
+        /* Mobile adjustments */
+        @media (max-width: 600px) {
+            h1 { font-size: 24px; }
+            p { font-size: 14px; }
+            .hud-top { font-size: 18px; padding: 10px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="hud-top">
+            <div id="scoreDisplay">SCORE: 0</div>
+            <div id="dealsDisplay">DEALS: 0</div>
+        </div>
+    </div>
+
+    <div id="startScreen">
+        <h1>Napa Cyber Rush</h1>
+        <div class="item-legend">
+            <span>🚁</span><span>🍇</span><span>💻</span><span>🍷</span>
+        </div>
+        <p>Pilot your drone through the Napa vineyards.</p>
+        <p>It's Black Friday! Collect Tech & Wine.</p>
+        <p>Avoid Carts (🛒) and Sold Out Signs (🛑).</p>
+        <button id="startBtn">START ENGINE</button>
+    </div>
+
+    <div id="gameOverScreen" class="hidden">
+        <h1>SYSTEM CRASH</h1>
+        <p>The Black Friday chaos got you.</p>
+        <p>Final Score: <span id="finalScore">0</span></p>
+        <button id="restartBtn">REBOOT</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const dealsDisplay = document.getElementById('dealsDisplay');
+        const finalScoreDisplay = document.getElementById('finalScore');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+
+        let animationId;
+        let score = 0;
+        let dealsCollected = 0;
+        let gameSpeed = 5;
+        let isGameOver = false;
+        let frames = 0;
+        let spawnRate = 60; // Frames between spawns
+
+        // Adjust canvas size
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Game Entities ---
+
+        const player = {
+            x: 50,
+            y: canvas.height / 2,
+            width: 60,
+            height: 40,
+            emoji: '🚁',
+            speedY: 0,
+            targetY: null, // For touch/mouse control
+            shielded: false,
+            shieldTimer: 0,
+            draw: function() {
+                // Shield effect
+                if (this.shielded) {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(this.x + this.width/2, this.y + this.height/2, 40, 0, Math.PI * 2);
+                    ctx.strokeStyle = `rgba(0, 255, 255, ${0.5 + Math.sin(frames * 0.2) * 0.3})`;
+                    ctx.lineWidth = 3;
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Drone bobbing effect
+                const bob = Math.sin(frames * 0.1) * 5;
+                
+                ctx.font = '40px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                // Rotate slightly based on movement
+                ctx.save();
+                ctx.translate(this.x + this.width/2, this.y + this.height/2 + bob);
+                ctx.rotate(this.speedY * 0.05);
+                ctx.fillText(this.emoji, 0, 0);
+                ctx.restore();
+            },
+            update: function() {
+                // Shield countdown
+                if (this.shielded) {
+                    this.shieldTimer--;
+                    if (this.shieldTimer <= 0) this.shielded = false;
+                }
+
+                // Movement Logic
+                if (this.targetY !== null) {
+                    // Smooth lerp to target (Touch/Mouse)
+                    const diff = this.targetY - this.y;
+                    this.y += diff * 0.1;
+                } else {
+                    // Velocity based (Keyboard)
+                    this.y += this.speedY;
+                }
+
+                // Boundaries
+                if (this.y < 50) this.y = 50;
+                if (this.y > canvas.height - 80) this.y = canvas.height - 80;
+            }
+        };
+
+        class Entity {
+            constructor(type) {
+                this.x = canvas.width + 50;
+                this.y = Math.random() * (canvas.height - 150) + 75;
+                this.markedForDeletion = false;
+                this.type = type;
+                
+                // Set properties based on type
+                if (type === 'obstacle') {
+                    const obstacles = ['🛒', '🛑', '🚧'];
+                    this.emoji = obstacles[Math.floor(Math.random() * obstacles.length)];
+                    this.width = 40;
+                    this.height = 40;
+                    this.points = 0;
+                    this.speed = gameSpeed;
+                } else if (type === 'collectible') {
+                    const items = [
+                        { e: '🍇', p: 10 }, { e: '🍷', p: 20 }, 
+                        { e: '💻', p: 30 }, { e: '📱', p: 15 }
+                    ];
+                    const item = items[Math.floor(Math.random() * items.length)];
+                    this.emoji = item.e;
+                    this.points = item.p;
+                    this.width = 30;
+                    this.height = 30;
+                    this.speed = gameSpeed;
+                } else if (type === 'powerup') {
+                    this.emoji = '📀'; // Gold chip
+                    this.width = 40;
+                    this.height = 40;
+                    this.speed = gameSpeed * 1.5;
+                    this.points = 50;
+                }
+            }
+
+            update() {
+                this.x -= this.speed;
+                if (this.x < -100) this.markedForDeletion = true;
+            }
+
+            draw() {
+                ctx.font = '30px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                // Add a glow effect for collectibles
+                if (this.type !== 'obstacle') {
+                    ctx.shadowColor = this.type === 'powerup' ? '#ffd700' : '#00ffcc';
+                    ctx.shadowBlur = 10;
+                } else {
+                    ctx.shadowBlur = 0;
+                }
+                
+                ctx.fillText(this.emoji, this.x + this.width/2, this.y + this.height/2);
+                ctx.shadowBlur = 0; // Reset
+            }
+        }
+
+        let entities = [];
+        let particles = [];
+
+        // --- Particle System for Effects ---
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 5 + 2;
+                this.speedX = Math.random() * 6 - 3;
+                this.speedY = Math.random() * 6 - 3;
+                this.color = color;
+                this.life = 60;
+            }
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.life--;
+                this.size *= 0.95;
+            }
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // --- Input Handling ---
+
+        // Keyboard
+        const keys = {};
+        window.addEventListener('keydown', e => {
+            keys[e.key] = true;
+            player.targetY = null; // Disable touch override
+        });
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        function handleInput() {
+            if (player.targetY === null) {
+                if (keys['ArrowUp'] || keys['w']) player.speedY = -7;
+                else if (keys['ArrowDown'] || keys['s']) player.speedY = 7;
+                else player.speedY = 0;
+            }
+        }
+
+        // Touch / Mouse
+        function updateTarget(y) {
+            player.targetY = y;
+        }
+
+        window.addEventListener('mousedown', e => updateTarget(e.clientY));
+        window.addEventListener('mousemove', e => {
+            if (e.buttons === 1) updateTarget(e.clientY);
+        });
+        window.addEventListener('touchstart', e => {
+            updateTarget(e.touches[0].clientY);
+            // Prevent default scrolling only if target is canvas
+            if(e.target === canvas) e.preventDefault(); 
+        }, {passive: false});
+        window.addEventListener('touchmove', e => {
+            updateTarget(e.touches[0].clientY);
+            if(e.target === canvas) e.preventDefault();
+        }, {passive: false});
+        window.addEventListener('touchend', () => {
+            // Optional: stop movement on release or keep last position
+            // player.targetY = null; 
+        });
+
+
+        // --- Background Renderer (Napa Hills + Tech Grid) ---
+        
+        let bgOffset = 0;
+        
+        function drawBackground() {
+            // 1. Night Sky Gradient
+            let grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, '#0d0d15');
+            grad.addColorStop(1, '#2a0e36'); // Deep purple bottom
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 2. Cyber Sun (Napa Sunset style but digital)
+            ctx.save();
+            ctx.shadowBlur = 50;
+            ctx.shadowColor = '#d600ff';
+            ctx.fillStyle = '#ff00aa';
+            ctx.beginPath();
+            ctx.arc(canvas.width * 0.7, canvas.height * 0.3, 60, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // 3. Rolling Hills (Parallax layers)
+            drawHills(0.5, '#1a4030', 100); // Back hills (Dark green)
+            drawHills(1.0, '#2a6040', 200); // Front hills (Lighter green)
+
+            // 4. Cyber Grid on the ground (Bottom 1/3)
+            ctx.save();
+            ctx.strokeStyle = 'rgba(214, 0, 255, 0.3)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            const horizonY = canvas.height * 0.75;
+            
+            // Vertical grid lines moving left
+            const gridSpacing = 80;
+            const gridOffset = (bgOffset * 2) % gridSpacing;
+            
+            // Perspective lines
+            for(let i = -canvas.width; i < canvas.width * 2; i+=100) {
+                 ctx.moveTo(i, horizonY);
+                 ctx.lineTo((i - canvas.width/2) * 3 + canvas.width/2, canvas.height);
+            }
+            
+            // Horizontal moving lines
+            for(let i = 0; i < canvas.height - horizonY; i+=20) {
+                 // Calculate pseudo-3D movement
+                 let y = horizonY + i;
+                 // (Simple implementation just purely horizontal for style)
+                 ctx.moveTo(0, y);
+                 ctx.lineTo(canvas.width, y);
+            }
+            
+            ctx.stroke();
+            ctx.restore();
+            
+            bgOffset += gameSpeed * 0.5;
+        }
+
+        function drawHills(speedMod, color, yOffsetMod) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(0, canvas.height);
+            
+            // Generate hill curve based on sine waves
+            for (let x = 0; x <= canvas.width; x += 10) {
+                // Combine waves for "hill" look
+                let y = Math.sin((x + bgOffset * speedMod) * 0.005) * 50 + 
+                        Math.sin((x + bgOffset * speedMod) * 0.01) * 20;
+                ctx.lineTo(x, canvas.height - 150 - yOffsetMod + y);
+            }
+            
+            ctx.lineTo(canvas.width, canvas.height);
+            ctx.lineTo(0, canvas.height);
+            ctx.fill();
+        }
+
+        // --- Core Game Logic ---
+
+        function checkCollisions() {
+            entities.forEach((entity, index) => {
+                // Simple AABB collision
+                if (
+                    player.x < entity.x + entity.width &&
+                    player.x + player.width > entity.x &&
+                    player.y < entity.y + entity.height &&
+                    player.y + player.height > entity.y
+                ) {
+                    // Collision detected
+                    if (entity.type === 'obstacle') {
+                        if (player.shielded) {
+                            // Break shield, destroy obstacle
+                            player.shielded = false;
+                            createExplosion(entity.x, entity.y, '#00ffff');
+                            entities.splice(index, 1);
+                        } else {
+                            gameOver();
+                        }
+                    } else {
+                        // Collect item
+                        score += entity.points;
+                        dealsCollected++;
+                        
+                        // Effects
+                        if (entity.type === 'powerup') {
+                            player.shielded = true;
+                            player.shieldTimer = 300; // 5 seconds at 60fps
+                            score += 100;
+                            createExplosion(entity.x, entity.y, '#ffd700');
+                        } else {
+                            createExplosion(entity.x, entity.y, '#00ffcc');
+                        }
+                        
+                        // Floating text
+                        // (Simplified: just remove entity)
+                        entities.splice(index, 1);
+                        
+                        // Update UI
+                        scoreDisplay.innerText = `SCORE: ${score}`;
+                        dealsDisplay.innerText = `DEALS: ${dealsCollected}`;
+                    }
+                }
+            });
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 10; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function spawnEntities() {
+            if (frames % spawnRate === 0) {
+                // Difficulty scaling: spawn more obstacles as score increases
+                const r = Math.random();
+                if (r < 0.05) {
+                    entities.push(new Entity('powerup'));
+                } else if (r < 0.4 + (score * 0.0005)) { // Cap at some point implicitly
+                    entities.push(new Entity('obstacle'));
+                } else {
+                    entities.push(new Entity('collectible'));
+                }
+                
+                // Speed up game slightly over time
+                if (gameSpeed < 12 && frames % 600 === 0) {
+                    gameSpeed += 0.5;
+                    // reduce spawn rate slightly to make it denser
+                    if(spawnRate > 30) spawnRate -= 2;
+                }
+            }
+        }
+
+        function gameOver() {
+            isGameOver = true;
+            finalScoreDisplay.innerText = score;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        function resetGame() {
+            score = 0;
+            dealsCollected = 0;
+            gameSpeed = 5;
+            spawnRate = 60;
+            frames = 0;
+            entities = [];
+            particles = [];
+            isGameOver = false;
+            player.y = canvas.height / 2;
+            player.targetY = null;
+            player.shielded = false;
+            
+            scoreDisplay.innerText = `SCORE: 0`;
+            dealsDisplay.innerText = `DEALS: 0`;
+            
+            gameOverScreen.classList.add('hidden');
+            startScreen.classList.add('hidden');
+            
+            loop();
+        }
+
+        function loop() {
+            if (isGameOver) return;
+
+            // Clear screen (handled by drawBackground, but good practice)
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Logic
+            frames++;
+            handleInput();
+            player.update();
+            spawnEntities();
+
+            entities.forEach(e => e.update());
+            // Remove off-screen entities
+            entities = entities.filter(e => !e.markedForDeletion);
+
+            particles.forEach(p => p.update());
+            particles = particles.filter(p => p.life > 0);
+
+            checkCollisions();
+
+            // Draw
+            drawBackground();
+            
+            // Draw entities
+            entities.forEach(e => e.draw());
+            
+            // Draw particles
+            particles.forEach(p => p.draw());
+
+            player.draw();
+
+            animationId = requestAnimationFrame(loop);
+        }
+
+        // Button Listeners
+        startBtn.addEventListener('click', resetGame);
+        restartBtn.addEventListener('click', resetGame);
+
+        // Initial render for background
+        drawBackground();
+
+    </script>
+</body>
+</html>
